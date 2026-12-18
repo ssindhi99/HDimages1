@@ -10,7 +10,7 @@ function NavBar() {
   return (
     <div>
       <nav>
-        <button onClick={() => setPage("home")}>Home</button>
+       
         <button onClick={() => setPage("upscaler")}>फोटो अपलोड करे  </button>
       </nav>
 
