@@ -878,18 +878,27 @@ export default function App() {
 
         .action-bar {
           position: sticky;
-          top: 12px;
-          z-index: 20;
-          background-color: var(--bg-surface);
+          top: 0;
+          z-index: 30;
+          background-color: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+          backdrop-filter: blur(10px);
+          -webkit-backdrop-filter: blur(10px);
           display: flex;
           align-items: center;
           justify-content: flex-end;
           gap: 16px;
           padding: 12px 16px;
-          margin-bottom: 24px;
+          margin: -8px -8px 24px;
           border: 1px solid var(--border-color);
           border-radius: var(--radius-md);
           box-shadow: var(--shadow-md);
+        }
+
+        .action-bar-buttons {
+          display: flex;
+          align-items: center;
+          gap: 12px;
+          flex-wrap: wrap;
         }
 
         .action-bar-buttons {
@@ -1102,8 +1111,9 @@ export default function App() {
           }
 
           .action-bar {
-            top: 8px;
+            top: 0;
             padding: 10px 12px;
+            margin: -6px -6px 20px;
             flex-direction: column;
             align-items: stretch;
           }
