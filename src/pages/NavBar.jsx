@@ -11,7 +11,7 @@ function NavBar() {
     <div>
       <nav>
         <button onClick={() => setPage("home")}>Home</button>
-        <button onClick={() => setPage("upscaler")}>Image Upscaler</button>
+        <button onClick={() => setPage("upscaler")}>फोटो अपलोड करे  </button>
       </nav>
 
       {page === "home" && <h1>Home Page</h1>}
