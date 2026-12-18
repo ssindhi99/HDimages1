@@ -14,7 +14,7 @@ function NavBar() {
         <button onClick={() => setPage("upscaler")}>फोटो अपलोड करे  </button>
       </nav>
 
-      {page === "home" && <h1>Home Page</h1>}
+     
       {page === "upscaler" && <ImageUpscaler />}
     </div>
   );
