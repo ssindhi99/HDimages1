@@ -128,11 +128,12 @@ const MIN_IMAGE_PX = 1600;
  * Calculates the target upscaled dimensions while maintaining aspect ratio
  */
 function getTargetSize(width, height) {
-  let scaleW = MIN_GOOD_WIDTH / width;
-  let scaleH = MIN_GOOD_HEIGHT / height;
-  let scaleMinW = MIN_IMAGE_PX / width;
-  let scaleMinH = MIN_IMAGE_PX / height;
-  let scaleMP = Math.sqrt((MIN_GOOD_MP * 1_000_000) / (width * height));
+  if (!width || !height) return { width: 0, height: 0 };
+  const scaleW = MIN_GOOD_WIDTH / width;
+  const scaleH = MIN_GOOD_HEIGHT / height;
+  const scaleMinW = MIN_IMAGE_PX / width;
+  const scaleMinH = MIN_IMAGE_PX / height;
+  const scaleMP = Math.sqrt((MIN_GOOD_MP * 1_000_000) / (width * height));
   const scale = Math.max(scaleW, scaleH, scaleMinW, scaleMinH, scaleMP, 1);
   return {
     width: Math.round(width * scale),
@@ -151,9 +152,8 @@ function getHdFileName(originalName) {
       "-hd" +
       originalName.substring(lastDot)
     );
-  } else {
-    return originalName + "-hd.jpg";
   }
+  return originalName + "-hd.jpg";
 }
 
 /**
@@ -171,35 +171,89 @@ function formatBytes(bytes) {
  * Performs high-quality canvas resizing and exports as JPEG
  */
 function resizeImageToGoodQuality(img, cb, fileName) {
-  const { width: targetW, height: targetH } = getTargetSize(
-    img.width,
-    img.height
-  );
-  if (!img.width || !img.height) {
-    cb(null, 0, 0);
-    return;
+  try {
+    const { width: targetW, height: targetH } = getTargetSize(
+      img.width,
+      img.height
+    );
+    if (!img.width || !img.height || !targetW || !targetH) {
+      cb(null, 0, 0, getHdFileName(fileName));
+      return;
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+
+    if (!ctx) {
+      cb(null, 0, 0, getHdFileName(fileName));
+      return;
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    canvas.toBlob(
+      (blob) => {
+        cb(blob, targetW, targetH, getHdFileName(fileName));
+      },
+      "image/jpeg",
+      0.95
+    );
+  } catch (err) {
+    console.error("Image resize error:", err);
+    cb(null, 0, 0, getHdFileName(fileName));
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = targetW;
-  canvas.height = targetH;
-  const ctx = canvas.getContext("2d");
-  // Enable high-quality image smoothing
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(img, 0, 0, targetW, targetH);
-  canvas.toBlob(
-    (blob) => {
-      cb(blob, targetW, targetH, getHdFileName(fileName));
-    },
-    "image/jpeg",
-    0.95
-  );
+}
+
+/**
+ * ErrorBoundary to guard against unexpected rendering faults
+ */
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      message: error?.message || "An unexpected rendering error occurred.",
+    };
+  }
+
+  componentDidCatch(error, info) {
+    console.error("Upscaler ErrorBoundary caught:", error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="upscaler-card" style={{ textAlign: "center" }}>
+          <Icons.AlertCircle size={36} className="error-icon" />
+          <h2 style={{ margin: "8px 0" }}>Component Recovery Required</h2>
+          <p className="error-message">{this.state.message}</p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ marginTop: 16 }}
+            onClick={() => this.setState({ hasError: false, message: "" })}
+          >
+            Reload Workspace
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 /**
  * Main ImageUpscaler Component
  * Features drag-and-drop, responsive CSS Grid, batch downloads,
- * and adaptive light/dark mode support.
+ * proper ObjectURL cleanup, and adaptive light/dark mode support.
  */
 function ImageUpscaler() {
   const [images, setImages] = useState([]);
@@ -207,71 +261,112 @@ function ImageUpscaler() {
   const [processing, setProcessing] = useState(false);
   const [hasUploaded, setHasUploaded] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const inputRef = useRef(null);
+  const [statusMessage, setStatusMessage] = useState("");
 
-  // Clean up object URLs on unmount or reset to prevent memory leaks
+  const inputRef = useRef(null);
+  const batchIdRef = useRef(0);
+  const imagesRef = useRef([]);
+  const convertedRef = useRef({});
+
+  // Keep refs synchronized for safe cleanup without re-attaching effect listeners
+  useEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
+
+  useEffect(() => {
+    convertedRef.current = converted;
+  }, [converted]);
+
+  const revokeAllUrls = useCallback((imgList, convMap) => {
+    (imgList || []).forEach((img) => {
+      if (img && img.src) {
+        try {
+          URL.revokeObjectURL(img.src);
+        } catch (_) {}
+      }
+    });
+    Object.values(convMap || {}).forEach((conv) => {
+      if (conv && conv.src) {
+        try {
+          URL.revokeObjectURL(conv.src);
+        } catch (_) {}
+      }
+    });
+  }, []);
+
+  // Cleanup on unmount only
   useEffect(() => {
     return () => {
-      images.forEach((img) => {
-        if (img.src) URL.revokeObjectURL(img.src);
-      });
-      Object.values(converted).forEach((conv) => {
-        if (conv.src) URL.revokeObjectURL(conv.src);
-      });
+      revokeAllUrls(imagesRef.current, convertedRef.current);
     };
-  }, [images, converted]);
+  }, [revokeAllUrls]);
 
-  const handleFiles = useCallback((fileList) => {
-    if (!fileList || fileList.length === 0) return;
+  const handleFiles = useCallback(
+    (fileList) => {
+      if (!fileList || fileList.length === 0) return;
 
-    const validFiles = Array.from(fileList).filter((file) =>
-      file.type.startsWith("image/")
-    );
+      const validFiles = Array.from(fileList).filter(
+        (file) => file && file.type && file.type.startsWith("image/")
+      );
 
-    if (validFiles.length === 0) return;
+      if (validFiles.length === 0) {
+        setStatusMessage("कृपया मान्य फोटो फ़ाइलें चुनें (Please select valid image files).");
+        return;
+      }
 
-    setImages([]);
-    setConverted({});
-    setProcessing(true);
-    setHasUploaded(true);
+      // Revoke previous batch URLs before starting a new batch
+      revokeAllUrls(imagesRef.current, convertedRef.current);
 
-    let loaded = 0;
-    let imageInfos = new Array(validFiles.length);
+      const currentBatchId = ++batchIdRef.current;
+      setStatusMessage("");
+      setImages([]);
+      setConverted({});
+      setProcessing(true);
+      setHasUploaded(true);
 
-    validFiles.forEach((file, idx) => {
-      const img = new window.Image();
-      const objectUrl = URL.createObjectURL(file);
+      let loaded = 0;
+      const imageInfos = new Array(validFiles.length);
 
-      img.onload = () => {
-        const width = img.width;
-        const height = img.height;
-        const id = `${file.name}_${file.size}_${file.lastModified}_${idx}`;
-        const { width: newWidth, height: newHeight } = getTargetSize(
-          width,
-          height
-        );
+      validFiles.forEach((file, idx) => {
+        const id = `${currentBatchId}_${file.name}_${file.size}_${file.lastModified}_${idx}`;
+        const objectUrl = URL.createObjectURL(file);
+        const img = new window.Image();
 
-        imageInfos[idx] = {
-          file,
-          src: objectUrl,
-          width,
-          height,
-          id,
-          newWidth,
-          newHeight,
-          fileName: file.name,
-        };
+        img.onload = () => {
+          if (batchIdRef.current !== currentBatchId) {
+            URL.revokeObjectURL(objectUrl);
+            return;
+          }
 
-        const autoImg = new window.Image();
-        autoImg.onload = () => {
+          const width = img.naturalWidth || img.width;
+          const height = img.naturalHeight || img.height;
+          const { width: newWidth, height: newHeight } = getTargetSize(
+            width,
+            height
+          );
+
+          imageInfos[idx] = {
+            file,
+            src: objectUrl,
+            width,
+            height,
+            id,
+            newWidth,
+            newHeight,
+            fileName: file.name,
+          };
+
+          // Upscale using the already-loaded image element
           resizeImageToGoodQuality(
-            autoImg,
+            img,
             (blob, w, h, hdName) => {
+              if (batchIdRef.current !== currentBatchId) return;
               if (blob) {
+                const hdUrl = URL.createObjectURL(blob);
                 setConverted((prev) => ({
                   ...prev,
                   [id]: {
-                    src: URL.createObjectURL(blob),
+                    src: hdUrl,
                     width: w,
                     height: h,
                     blob,
@@ -283,40 +378,46 @@ function ImageUpscaler() {
             },
             file.name
           );
+
+          loaded += 1;
+          if (loaded === validFiles.length) {
+            setImages([...imageInfos]);
+            setProcessing(false);
+          }
         };
-        autoImg.src = objectUrl;
 
-        loaded += 1;
-        if (loaded === validFiles.length) {
-          setImages(imageInfos);
-          setProcessing(false);
-        }
-      };
+        img.onerror = () => {
+          URL.revokeObjectURL(objectUrl);
+          if (batchIdRef.current !== currentBatchId) return;
 
-      img.onerror = () => {
-        URL.revokeObjectURL(objectUrl);
-        imageInfos[idx] = {
-          error: "Failed to load image. File may be corrupted.",
-          file,
-          fileName: file.name,
-          id: `${file.name}_${file.size}_${file.lastModified}_${idx}`,
+          imageInfos[idx] = {
+            error: "Failed to load image. File may be corrupted.",
+            file,
+            fileName: file.name,
+            id,
+          };
+
+          loaded += 1;
+          if (loaded === validFiles.length) {
+            setImages([...imageInfos]);
+            setProcessing(false);
+          }
         };
-        loaded += 1;
-        if (loaded === validFiles.length) {
-          setImages(imageInfos);
-          setProcessing(false);
-        }
-      };
 
-      img.src = objectUrl;
-    });
-  }, []);
+        img.src = objectUrl;
+      });
+    },
+    [revokeAllUrls]
+  );
 
   const handleDownloadAllConverted = () => {
-    images.forEach((img, index) => {
-      const conv = converted[img.id];
-      if (!conv || !conv.src) return;
-      // Slight stagger helps prevent browsers from blocking multiple simultaneous downloads
+    const readyItems = images
+      .map((img) => converted[img.id])
+      .filter((conv) => conv && conv.src);
+
+    if (readyItems.length === 0) return;
+
+    readyItems.forEach((conv, index) => {
       setTimeout(() => {
         const a = document.createElement("a");
         a.href = conv.src;
@@ -326,12 +427,20 @@ function ImageUpscaler() {
         document.body.removeChild(a);
       }, index * 150);
     });
+
+    setStatusMessage(
+      `${readyItems.length} HD फोटो डाउनलोड शुरू हो गई हैं।`
+    );
   };
 
   const handleNewImageClick = () => {
+    batchIdRef.current += 1;
+    revokeAllUrls(imagesRef.current, convertedRef.current);
     setImages([]);
     setConverted({});
     setHasUploaded(false);
+    setProcessing(false);
+    setStatusMessage("");
     if (inputRef.current) {
       inputRef.current.value = "";
     }
@@ -353,7 +462,7 @@ function ImageUpscaler() {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+    if (e.dataTransfer?.files?.length > 0) {
       handleFiles(e.dataTransfer.files);
     }
   };
@@ -362,7 +471,6 @@ function ImageUpscaler() {
 
   return (
     <div className="upscaler-card">
-      {/* Hidden File Input */}
       <input
         ref={inputRef}
         type="file"
@@ -372,7 +480,6 @@ function ImageUpscaler() {
         onChange={(e) => handleFiles(e.target.files)}
       />
 
-      {/* Initial Upload State */}
       {!hasUploaded && (
         <div
           className={`dropzone ${isDragging ? "dropzone-active" : ""}`}
@@ -384,6 +491,7 @@ function ImageUpscaler() {
           tabIndex={0}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
               inputRef.current && inputRef.current.click();
             }
           }}
@@ -405,13 +513,12 @@ function ImageUpscaler() {
             <Icons.Plus size={20} />
             <span>फोटो चुनें</span>
           </button>
+          {statusMessage && <p className="status-note">{statusMessage}</p>}
         </div>
       )}
 
-      {/* Results & Workspace State */}
       {hasUploaded && (
         <div className="workspace">
-          {/* Responsive Action Bar */}
           <div className="action-bar">
             <div className="action-bar-buttons">
               <button
@@ -431,13 +538,13 @@ function ImageUpscaler() {
               >
                 <Icons.Download size={18} />
                 <span>
-                  सभी डाउनलोड करें{convertedCount > 0 ? ` (${convertedCount})` : ""}
+                  सभी डाउनलोड करें
+                  {convertedCount > 0 ? ` (${convertedCount})` : ""}
                 </span>
               </button>
             </div>
           </div>
 
-          {/* Loading Indicator */}
           {processing && (
             <div className="processing-banner">
               <div className="spinner" />
@@ -445,7 +552,10 @@ function ImageUpscaler() {
             </div>
           )}
 
-          {/* Responsive Image Grid */}
+          {statusMessage && !processing && (
+            <div className="status-banner">{statusMessage}</div>
+          )}
+
           <div className="image-grid">
             {images.map((img) => {
               const conv = converted[img.id];
@@ -463,7 +573,6 @@ function ImageUpscaler() {
                     </div>
                   ) : (
                     <>
-                      {/* Thumbnail Preview Container */}
                       <div className="image-preview-wrapper">
                         <img
                           src={img.src}
@@ -485,9 +594,7 @@ function ImageUpscaler() {
                         </div>
                       </div>
 
-                      {/* Image Metadata & Comparison */}
                       <div className="image-details">
-                        {/* Resolution Comparison Box */}
                         <div className="resolution-box">
                           <div className="res-col">
                             <span className="res-label">Original</span>
@@ -530,16 +637,11 @@ function ImageUpscaler() {
 
 /**
  * Root App Component
- * Wraps ImageUpscaler in a responsive viewport layout with embedded CSS
- * for Light/Dark mode and all screen sizes.
  */
 export default function App() {
   return (
     <div className="app-shell">
       <style>{`
-        /* ==========================================================================
-           CSS Custom Properties & Theme Tokens (Auto Light & Dark Mode)
-           ========================================================================== */
         :root {
           --bg-page: #f4f6f9;
           --bg-surface: #ffffff;
@@ -565,7 +667,6 @@ export default function App() {
 
           --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.05);
           --shadow-md: 0 8px 24px -4px rgba(15, 23, 42, 0.06), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
-          --shadow-lg: 0 16px 36px -6px rgba(15, 23, 42, 0.1);
 
           --radius-sm: 8px;
           --radius-md: 12px;
@@ -599,13 +700,9 @@ export default function App() {
 
             --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
             --shadow-md: 0 10px 28px -4px rgba(0, 0, 0, 0.45);
-            --shadow-lg: 0 20px 40px -6px rgba(0, 0, 0, 0.6);
           }
         }
 
-        /* ==========================================================================
-           Base Reset & App Shell Layout
-           ========================================================================== */
         *, *::before, *::after {
           box-sizing: border-box;
         }
@@ -626,7 +723,6 @@ export default function App() {
           flex-direction: column;
         }
 
-        /* Main Container */
         .app-main {
           flex: 1;
           width: 100%;
@@ -637,9 +733,6 @@ export default function App() {
           flex-direction: column;
         }
 
-        /* ==========================================================================
-           ImageUpscaler Card & Dropzone
-           ========================================================================== */
         .upscaler-card {
           background-color: var(--bg-surface);
           border: 1px solid var(--border-color);
@@ -706,9 +799,22 @@ export default function App() {
           color: var(--text-primary);
         }
 
-        /* ==========================================================================
-           Buttons
-           ========================================================================== */
+        .status-note {
+          margin: 14px 0 0;
+          font-size: 0.88rem;
+          color: var(--text-muted);
+        }
+
+        .status-banner {
+          padding: 10px 14px;
+          margin-bottom: 18px;
+          border-radius: var(--radius-sm);
+          background-color: var(--success-soft);
+          color: var(--success);
+          font-size: 0.88rem;
+          font-weight: 600;
+        }
+
         .btn {
           display: inline-flex;
           align-items: center;
@@ -770,17 +876,20 @@ export default function App() {
           background-color: var(--border-color);
         }
 
-        /* ==========================================================================
-           Workspace & Action Bar
-           ========================================================================== */
         .action-bar {
+          position: sticky;
+          top: 12px;
+          z-index: 20;
+          background-color: var(--bg-surface);
           display: flex;
           align-items: center;
           justify-content: flex-end;
           gap: 16px;
-          padding-bottom: 20px;
+          padding: 12px 16px;
           margin-bottom: 24px;
-          border-bottom: 1px solid var(--border-color);
+          border: 1px solid var(--border-color);
+          border-radius: var(--radius-md);
+          box-shadow: var(--shadow-md);
         }
 
         .action-bar-buttons {
@@ -819,9 +928,6 @@ export default function App() {
           }
         }
 
-        /* ==========================================================================
-           Responsive Image Grid & Cards
-           ========================================================================== */
         .image-grid {
           display: grid;
           grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -902,7 +1008,6 @@ export default function App() {
           flex: 1;
         }
 
-        /* Resolution Comparison Box */
         .resolution-box {
           display: flex;
           align-items: center;
@@ -956,7 +1061,6 @@ export default function App() {
           flex-shrink: 0;
         }
 
-        /* Error Card */
         .image-card-error {
           padding: 32px 20px;
           text-align: center;
@@ -987,19 +1091,6 @@ export default function App() {
           color: var(--danger);
         }
 
-        /* Footer */
-        .app-footer {
-          text-align: center;
-          padding: 18px 20px;
-          font-size: 0.82rem;
-          color: var(--text-muted);
-          border-top: 1px solid var(--border-color);
-          background-color: var(--bg-surface);
-        }
-
-        /* ==========================================================================
-           Responsive Breakpoints (Mobile, Tablet, Desktop)
-           ========================================================================== */
         @media (max-width: 768px) {
           .app-main {
             padding: 16px 14px 36px;
@@ -1011,6 +1102,8 @@ export default function App() {
           }
 
           .action-bar {
+            top: 8px;
+            padding: 10px 12px;
             flex-direction: column;
             align-items: stretch;
           }
@@ -1048,12 +1141,11 @@ export default function App() {
         }
       `}</style>
 
-      {/* Main Content Area */}
       <main className="app-main">
-        <ImageUpscaler />
+        <ErrorBoundary>
+          <ImageUpscaler />
+        </ErrorBoundary>
       </main>
-
-     
     </div>
   );
 }
