@@ -1,12 +1,11 @@
 
 import './App.css'
-import NavBar from './pages/NavBar'
+import ImageUpscaler from './components/ImageUpscaler'
 
 function App() {
-
   return (
     <>
-    <NavBar/>
+      <ImageUpscaler />
     </>
   )
 }
