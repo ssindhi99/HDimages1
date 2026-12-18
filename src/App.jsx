@@ -1053,10 +1053,7 @@ export default function App() {
         <ImageUpscaler />
       </main>
 
-      {/* Footer */}
-      <footer className="app-footer">
-        Images are processed locally on your device for maximum speed and privacy.
-      </footer>
+     
     </div>
   );
 }
