@@ -9,12 +9,7 @@ function NavBar() {
 
   return (
     <div>
-      <nav>
-       
-        <button onClick={() => setPage("upscaler")}>फोटो अपलोड करे  </button>
-      </nav>
-
-     
+      
       {page === "upscaler" && <ImageUpscaler />}
     </div>
   );
