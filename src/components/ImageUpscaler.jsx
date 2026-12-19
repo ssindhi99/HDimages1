@@ -230,7 +230,7 @@ export default function ImageUpscaler() {
               onClick={handleDownloadAllConverted}
               disabled={images.length === 0}
             >
-              Download All Images
+              सभी डाउनलोड करे
             </button>
             <button
               style={{
@@ -246,7 +246,7 @@ export default function ImageUpscaler() {
               }}
               onClick={handleNewImageClick}
             >
-              New Image
+              नया फोटो
             </button>
           </div>
           {processing && (
