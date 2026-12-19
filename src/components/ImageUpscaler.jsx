@@ -64,17 +64,26 @@ export default function ImageUpscaler() {
   const [images, setImages] = useState([]);
   const [converted, setConverted] = useState({});
   const [processing, setProcessing] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const inputRef = useRef();
 
   // Only show upload button at first
   const [hasUploaded, setHasUploaded] = useState(false);
 
   const handleFiles = useCallback((fileList) => {
+    if (!fileList || fileList.length === 0) return;
     setImages([]);
     setConverted({});
     setProcessing(true);
     setHasUploaded(true);
-    const files = Array.from(fileList);
+    const files = Array.from(fileList).filter((f) =>
+      f.type.startsWith("image/")
+    );
+    if (files.length === 0) {
+      setProcessing(false);
+      setHasUploaded(false);
+      return;
+    }
     let loaded = 0;
     let imageInfos = [];
     files.forEach((file, idx) => {
@@ -143,6 +152,30 @@ export default function ImageUpscaler() {
     });
   }, []);
 
+  const handleDragOver = useCallback((e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  }, []);
+
+  const handleDragLeave = useCallback((e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  }, []);
+
+  const handleDrop = useCallback(
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragging(false);
+      if (e.dataTransfer && e.dataTransfer.files) {
+        handleFiles(e.dataTransfer.files);
+      }
+    },
+    [handleFiles]
+  );
+
   const handleDownloadAllConverted = () => {
     images.forEach((img) => {
       const conv = converted[img.id];
@@ -164,13 +197,18 @@ export default function ImageUpscaler() {
 
   return (
     <div
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       style={{
         margin: "40px auto",
         fontFamily: "Inter,Segoe UI,Arial,sans-serif",
-        background: "#fff",
+        background: isDragging ? "#f0f7ff" : "#fff",
+        border: isDragging ? "2px dashed #1976d2" : "2px solid transparent",
         borderRadius: 16,
         boxShadow: "0 8px 32px #0001, 0 1.5px 7px #1976d211",
         padding: "32px 22px 40px 22px",
+        transition: "background 0.15s, border 0.15s",
       }}
     >
       {/* Only show upload button at first */}
@@ -323,4 +361,3 @@ export default function ImageUpscaler() {
     </div>
   );
 }
-
