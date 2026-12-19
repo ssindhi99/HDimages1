@@ -191,7 +191,7 @@ export default function ImageUpscaler() {
             }}
             onClick={() => inputRef.current && inputRef.current.click()}
           >
-            Upload Images
+            फोटो अपलोड करे 
           </button>
           <input
             ref={inputRef}
